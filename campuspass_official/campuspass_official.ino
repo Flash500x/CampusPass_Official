@@ -52,16 +52,12 @@ int lateCount = 0;
 void setup() {
   Serial.begin(115200);
 
-  // -------- I2C (SAFE SPEED) --------
   Wire.begin(21, 22);
-  Wire.setClock(100000);   // CRITICAL FIX
+  Wire.setClock(100000);
 
-  // -------- SPI --------
   SPI.begin(18, 19, 23, RFID_SS);
-
   pinMode(BTN_CONFIRM, INPUT_PULLUP);
 
-  // -------- OLED --------
   if (!display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
     while (1);
   }
@@ -69,17 +65,12 @@ void setup() {
   display.display();
   display.setTextColor(SSD1306_WHITE);
 
-  // -------- RTC --------
   rtc.begin();
-
-  // -------- RFID --------
   mfrc522.PCD_Init();
 
-  // -------- PRINTER --------
   printer.begin(9600, SERIAL_8N1, PRINTER_RX, PRINTER_TX);
   printerInit();
 
-  // -------- WIFI --------
   showMessage("Connecting WiFi...");
   WiFi.begin(ssid, password);
   while (WiFi.status() != WL_CONNECTED) delay(300);
@@ -90,7 +81,6 @@ void setup() {
 // =========================================================
 void loop() {
 
-  // ---------- BUTTON ----------
   if (digitalRead(BTN_CONFIRM) == LOW) {
     delay(50);
     if (digitalRead(BTN_CONFIRM) == LOW) {
@@ -108,7 +98,6 @@ void loop() {
 
   if (state != IDLE) return;
 
-  // ---------- RFID ----------
   if (!mfrc522.PICC_IsNewCardPresent()) return;
   if (!mfrc522.PICC_ReadCardSerial()) return;
 
@@ -117,11 +106,14 @@ void loop() {
 
   String uid = readUID();
 
+  // 🔴 DEBUG UID (ADDED)
+  Serial.print("UID READ FROM CARD: ");
+  Serial.println(uid);
+
   if (verifyWithServer(uid)) {
     showVerified();
     state = VERIFIED_WAIT;
   } else {
-    showDenied();
     state = DENIED_WAIT;
   }
 
@@ -161,13 +153,14 @@ void showVerified() {
   display.display();
 }
 
-void showDenied() {
+void showDeniedReason(String reason) {
   display.clearDisplay();
-  display.setCursor(20, 24);
+  display.setCursor(0, 20);
   display.println("ACCESS DENIED");
   display.println();
+  display.println(reason);
+  display.println();
   display.println("Press button");
-  display.println("to reset");
   display.display();
 }
 
@@ -204,7 +197,15 @@ bool verifyWithServer(String uid) {
   String res = http.getString();
   http.end();
 
-  if (res.indexOf("VERIFIED") < 0) return false;
+  // 🔴 DEBUG SERVER RESPONSE (ADDED)
+  Serial.println("SERVER RESPONSE:");
+  Serial.println(res);
+
+  if (res.indexOf("\"status\":\"VERIFIED\"") < 0) {
+    String reason = extract(res, "reason");
+    showDeniedReason(reason);
+    return false;
+  }
 
   name_     = extract(res, "name");
   roll_     = extract(res, "roll");
@@ -262,11 +263,22 @@ String readUID() {
   return uid;
 }
 
+// 🔴 FIXED JSON PARSER (REPLACED)
 String extract(String src, String key) {
-  int i = src.indexOf(key);
+  String pattern = "\"" + key + "\":";
+  int i = src.indexOf(pattern);
   if (i < 0) return "";
-  i = src.indexOf(":", i) + 2;
-  int j = src.indexOf("\"", i);
+
+  i += pattern.length();
+
+  if (src[i] == '"') {
+    i++;
+    int j = src.indexOf("\"", i);
+    return src.substring(i, j);
+  }
+
+  int j = src.indexOf(",", i);
+  if (j < 0) j = src.indexOf("}", i);
   return src.substring(i, j);
 }
 
